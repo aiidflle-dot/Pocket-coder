@@ -1,0 +1,23 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Terminal chevron '>' in warm terracotta -->
+    <path
+        android:pathData="M34,39L50,54L34,69"
+        android:strokeWidth="6.5"
+        android:strokeColor="#E07A5F"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Cursor underscore '_' in soft green-cyan -->
+    <path
+        android:pathData="M56,69L74,69"
+        android:strokeWidth="6.5"
+        android:strokeColor="#3FB950"
+        android:strokeLineCap="round" />
+    <!-- Small subtle spark diamond -->
+    <path
+        android:fillColor="#58A6FF"
+        android:pathData="M71,33L73.2,37.8L78,40L73.2,42.2L71,47L68.8,42.2L64,40L68.8,37.8Z" />
+</vector>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <files-path
+        name="local_files"
+        path="local_files/" />
+    <cache-path
+        name="shared_exports"
+        path="exports/" />
+</paths>
