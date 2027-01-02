@@ -19,8 +19,8 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Persists app settings locally and encrypts sensitive credentials (Gemini API key,
- * OpenRouter API key, GitHub PAT) using a hardware-backed Android Keystore AES-256-GCM key.
+ * Persists app settings locally and encrypts all API keys and GitHub PAT using
+ * hardware-backed Android Keystore AES-256-GCM. Also keeps saved chat history compact.
  */
 class SecureSettingsStore(context: Context) {
 
@@ -41,12 +41,23 @@ class SecureSettingsStore(context: Context) {
             geminiApiKey = decrypt(prefs.getString(KEY_GEMINI_API_KEY, null)),
             geminiModel = prefs.getString(KEY_GEMINI_MODEL, DefaultModels.gemini.first().id)
                 ?.takeIf { it.isNotBlank() } ?: DefaultModels.gemini.first().id,
+            groqApiKey = decrypt(prefs.getString(KEY_GROQ_API_KEY, null)),
+            groqModel = prefs.getString(KEY_GROQ_MODEL, DefaultModels.groq.first().id)
+                ?.takeIf { it.isNotBlank() } ?: DefaultModels.groq.first().id,
             openRouterApiKey = decrypt(prefs.getString(KEY_OPENROUTER_API_KEY, null)),
             openRouterModel = prefs.getString(KEY_OPENROUTER_MODEL, DefaultModels.openRouter.first().id)
                 ?.takeIf { it.isNotBlank() } ?: DefaultModels.openRouter.first().id,
+            customBaseUrl = prefs.getString(KEY_CUSTOM_BASE_URL, "http://127.0.0.1:11434/v1")
+                ?.takeIf { it.isNotBlank() } ?: "http://127.0.0.1:11434/v1",
+            customApiKey = decrypt(prefs.getString(KEY_CUSTOM_API_KEY, null)),
+            customModel = prefs.getString(KEY_CUSTOM_MODEL, DefaultModels.custom.first().id)
+                ?.takeIf { it.isNotBlank() } ?: DefaultModels.custom.first().id,
+            autoFallbackProviders = prefs.getBoolean(KEY_AUTO_FALLBACK, true),
+            selfRepoFullName = prefs.getString(KEY_SELF_REPO, "aiidflle-dot/Pocket-coder")
+                ?.takeIf { it.isNotBlank() } ?: "aiidflle-dot/Pocket-coder",
             githubToken = decrypt(prefs.getString(KEY_GITHUB_TOKEN, null)),
             themeMode = themeMode,
-            autoFetchReadRequests = prefs.getBoolean(KEY_AUTO_FETCH_READS, false),
+            autoFetchReadRequests = prefs.getBoolean(KEY_AUTO_FETCH_READS, true),
             wordWrapCode = prefs.getBoolean(KEY_WORD_WRAP, false),
             showLineNumbers = prefs.getBoolean(KEY_SHOW_LINE_NUMBERS, true),
             editorFontSizeSp = prefs.getFloat(KEY_FONT_SIZE, 13f).coerceIn(10f, 20f)
@@ -58,8 +69,15 @@ class SecureSettingsStore(context: Context) {
             .putString(KEY_PROVIDER, settings.provider.name)
             .putString(KEY_GEMINI_API_KEY, encrypt(settings.geminiApiKey.trim()))
             .putString(KEY_GEMINI_MODEL, settings.geminiModel.trim())
+            .putString(KEY_GROQ_API_KEY, encrypt(settings.groqApiKey.trim()))
+            .putString(KEY_GROQ_MODEL, settings.groqModel.trim())
             .putString(KEY_OPENROUTER_API_KEY, encrypt(settings.openRouterApiKey.trim()))
             .putString(KEY_OPENROUTER_MODEL, settings.openRouterModel.trim())
+            .putString(KEY_CUSTOM_BASE_URL, settings.customBaseUrl.trim())
+            .putString(KEY_CUSTOM_API_KEY, encrypt(settings.customApiKey.trim()))
+            .putString(KEY_CUSTOM_MODEL, settings.customModel.trim())
+            .putBoolean(KEY_AUTO_FALLBACK, settings.autoFallbackProviders)
+            .putString(KEY_SELF_REPO, settings.selfRepoFullName.trim())
             .putString(KEY_GITHUB_TOKEN, encrypt(settings.githubToken.trim()))
             .putString(KEY_THEME_MODE, settings.themeMode.name)
             .putBoolean(KEY_AUTO_FETCH_READS, settings.autoFetchReadRequests)
@@ -80,9 +98,20 @@ class SecureSettingsStore(context: Context) {
         prefs.getString(KEY_LAST_REPO, null) to prefs.getString(KEY_LAST_BRANCH, null)
 
     fun saveChatHistory(messages: List<ChatMessage>) {
-        val trimmed = messages.takeLast(80)
+        // Keep last 60 messages and trim bloated originalContent snapshots on older entries
+        // so SharedPreferences stays fast even after generating large multi-file apps.
+        val trimmed = messages.takeLast(60)
+        val compact = trimmed.mapIndexed { idx, msg ->
+            val keepFullOriginal = idx >= trimmed.size - 8
+            if (keepFullOriginal || msg.proposedChanges.isEmpty()) msg
+            else msg.copy(
+                proposedChanges = msg.proposedChanges.map { change ->
+                    change.copy(originalContent = change.originalContent?.take(4_000))
+                }
+            )
+        }
         runCatching {
-            val encoded = json.encodeToString(trimmed)
+            val encoded = json.encodeToString(compact)
             prefs.edit().putString(KEY_CHAT_HISTORY, encoded).apply()
         }
     }
@@ -97,7 +126,9 @@ class SecureSettingsStore(context: Context) {
     fun clearSecrets() {
         prefs.edit()
             .remove(KEY_GEMINI_API_KEY)
+            .remove(KEY_GROQ_API_KEY)
             .remove(KEY_OPENROUTER_API_KEY)
+            .remove(KEY_CUSTOM_API_KEY)
             .remove(KEY_GITHUB_TOKEN)
             .apply()
     }
@@ -164,8 +195,15 @@ class SecureSettingsStore(context: Context) {
         private const val KEY_PROVIDER = "provider"
         private const val KEY_GEMINI_API_KEY = "gemini_api_key"
         private const val KEY_GEMINI_MODEL = "gemini_model"
+        private const val KEY_GROQ_API_KEY = "groq_api_key"
+        private const val KEY_GROQ_MODEL = "groq_model"
         private const val KEY_OPENROUTER_API_KEY = "openrouter_api_key"
         private const val KEY_OPENROUTER_MODEL = "openrouter_model"
+        private const val KEY_CUSTOM_BASE_URL = "custom_base_url"
+        private const val KEY_CUSTOM_API_KEY = "custom_api_key"
+        private const val KEY_CUSTOM_MODEL = "custom_model"
+        private const val KEY_AUTO_FALLBACK = "auto_fallback_providers"
+        private const val KEY_SELF_REPO = "self_repo_full_name"
         private const val KEY_GITHUB_TOKEN = "github_token"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_AUTO_FETCH_READS = "auto_fetch_reads"

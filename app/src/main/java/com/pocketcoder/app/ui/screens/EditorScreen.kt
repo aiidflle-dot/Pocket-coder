@@ -23,6 +23,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Redo
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.automirrored.outlined.WrapText
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -53,6 +55,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -127,13 +130,25 @@ fun EditorScreen(
     var fieldValue by remember(doc?.id) {
         mutableStateOf(TextFieldValue(doc?.content.orEmpty()))
     }
-    // Keep field synchronized if document content changes externally (e.g. after commit/save)
-    LaunchedEffect(doc?.content) {
+    val undoStack = remember(doc?.id) { mutableStateListOf<String>() }
+    val redoStack = remember(doc?.id) { mutableStateListOf<String>() }
+
+    fun pushEdit(newValue: TextFieldValue) {
+        if (newValue.text != fieldValue.text) {
+            if (undoStack.size >= 30) undoStack.removeAt(0)
+            undoStack.add(fieldValue.text)
+            redoStack.clear()
+            fieldValue = newValue
+            onContentChange(newValue.text)
+        } else {
+            fieldValue = newValue
+        }
+    }
+
+    LaunchedEffect(doc?.id, doc?.originalContent) {
         if (doc != null && doc.content != fieldValue.text) {
-            fieldValue = TextFieldValue(
-                text = doc.content,
-                selection = TextRange(fieldValue.selection.start.coerceIn(0, doc.content.length))
-            )
+            val safeCursor = fieldValue.selection.start.coerceIn(0, doc.content.length)
+            fieldValue = TextFieldValue(text = doc.content, selection = TextRange(safeCursor))
         }
     }
 
@@ -203,6 +218,44 @@ fun EditorScreen(
                     }
 
                     if (doc != null) {
+                        IconButton(
+                            onClick = {
+                                if (undoStack.isNotEmpty()) {
+                                    val prev = undoStack.removeAt(undoStack.lastIndex)
+                                    redoStack.add(fieldValue.text)
+                                    val cursor = fieldValue.selection.start.coerceIn(0, prev.length)
+                                    fieldValue = TextFieldValue(prev, TextRange(cursor))
+                                    onContentChange(prev)
+                                }
+                            },
+                            enabled = undoStack.isNotEmpty(),
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Outlined.Undo,
+                                contentDescription = "Undo",
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                if (redoStack.isNotEmpty()) {
+                                    val next = redoStack.removeAt(redoStack.lastIndex)
+                                    undoStack.add(fieldValue.text)
+                                    val cursor = fieldValue.selection.start.coerceIn(0, next.length)
+                                    fieldValue = TextFieldValue(next, TextRange(cursor))
+                                    onContentChange(next)
+                                }
+                            },
+                            enabled = redoStack.isNotEmpty(),
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Outlined.Redo,
+                                contentDescription = "Redo",
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
                         if (doc.source == EditorSource.GITHUB) {
                             IconButton(onClick = onReviewRepoDiff) {
                                 Icon(
@@ -384,10 +437,7 @@ fun EditorScreen(
                     ) {
                         BasicTextField(
                             value = fieldValue,
-                            onValueChange = { updated ->
-                                fieldValue = updated
-                                onContentChange(updated.text)
-                            },
+                            onValueChange = { updated -> pushEdit(updated) },
                             modifier = Modifier.fillMaxWidth(),
                             textStyle = TextStyle(
                                 fontFamily = FontFamily.Monospace,
@@ -420,8 +470,7 @@ fun EditorScreen(
                                 val end = fieldValue.selection.end.coerceIn(0, text.length)
                                 val replaced = text.replaceRange(start, end, insertion)
                                 val nextCursor = start + insertion.length
-                                fieldValue = TextFieldValue(replaced, TextRange(nextCursor))
-                                onContentChange(replaced)
+                                pushEdit(TextFieldValue(replaced, TextRange(nextCursor)))
                             },
                             shape = RoundedCornerShape(7.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,

@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Code
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Difference
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.RocketLaunch
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material3.AssistChip
@@ -90,6 +92,8 @@ fun ChatScreen(
     onSendPrompt: (String) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenRepo: () -> Unit,
+    onOpenSelfRepo: () -> Unit,
+    onOpenActions: () -> Unit,
     onPinFile: (String) -> Unit,
     onUnpinFile: (String) -> Unit,
     onReviewChanges: (List<ProposedChange>, String?, String) -> Unit,
@@ -115,11 +119,7 @@ fun ChatScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Compact mobile header
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            tonalElevation = 1.dp
-        ) {
+        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, tonalElevation = 1.dp) {
             Column {
                 Row(
                     modifier = Modifier
@@ -130,7 +130,7 @@ fun ChatScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "PocketCoder",
+                            text = "PocketCoder v2",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -139,8 +139,8 @@ fun ChatScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             CompactKeyDot(
-                                label = state.settings.activeModel.substringAfterLast('/'),
-                                isReady = state.settings.activeApiKey.isNotBlank()
+                                label = "${state.settings.provider.shortName} · ${state.settings.configuredProviderCount} ready",
+                                isReady = state.settings.configuredProviderCount > 0
                             )
                             CompactKeyDot(
                                 label = state.activeRepo?.name ?: "No repo",
@@ -149,6 +149,16 @@ fun ChatScreen(
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (state.activeRepo != null) {
+                            IconButton(onClick = onOpenActions) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Build,
+                                    contentDescription = "CI Builds & APKs",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                         if (state.messages.isNotEmpty()) {
                             IconButton(onClick = onClearChat) {
                                 Icon(
@@ -170,7 +180,7 @@ fun ChatScreen(
                     }
                 }
 
-                // Active repo & pinned context chip bar
+                // Active repo, self-improve, & pinned context chip bar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -192,11 +202,7 @@ fun ChatScreen(
                             )
                         },
                         leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.FolderOpen,
-                                contentDescription = null,
-                                modifier = Modifier.size(15.dp)
-                            )
+                            Icon(Icons.Outlined.FolderOpen, null, modifier = Modifier.size(15.dp))
                         },
                         colors = AssistChipDefaults.assistChipColors(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -204,16 +210,21 @@ fun ChatScreen(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                     )
 
-                    if (state.activeRepo != null) {
+                    if (state.activeRepo == null) {
+                        AssistChip(
+                            onClick = onOpenSelfRepo,
+                            label = { Text("Self-Improve", fontSize = 11.sp) },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.RocketLaunch, null, modifier = Modifier.size(14.dp))
+                            },
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f))
+                        )
+                    } else {
                         AssistChip(
                             onClick = { showFilePicker = true },
                             label = { Text("+ File", fontSize = 11.sp) },
                             leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Outlined.Add,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(14.dp)
-                                )
+                                Icon(Icons.Outlined.Add, null, modifier = Modifier.size(14.dp))
                             },
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f))
                         )
@@ -261,7 +272,6 @@ fun ChatScreen(
             }
         }
 
-        // Messages list
         if (state.messages.isEmpty() && !state.isSendingChat) {
             Column(
                 modifier = Modifier
@@ -272,27 +282,27 @@ fun ChatScreen(
             ) {
                 EmptyStatePanel(
                     icon = Icons.Outlined.AutoAwesome,
-                    title = "AI Coding in Your Pocket",
-                    subtitle = if (state.settings.activeApiKey.isBlank()) {
-                        "Connect a free Gemini or OpenRouter API key in Settings, pick a GitHub repo, and edit + commit files straight from your phone."
+                    title = "Build Apps & Improve PocketCoder",
+                    subtitle = if (state.settings.configuredProviderCount == 0) {
+                        "Add free keys for Gemini, Groq, or OpenRouter (or a local Ollama URL) in Settings, and link GitHub in 1 tap."
                     } else {
-                        "Ask about code, attach files from your repo, review mobile-friendly diffs, and push commits directly to GitHub."
+                        "Scaffold full apps with CI APK builds, auto-fallback across providers, or open PocketCoder's own repo to upgrade itself."
                     },
-                    action = if (state.settings.activeApiKey.isBlank()) {
+                    action = if (state.settings.configuredProviderCount == 0) {
                         {
                             Button(onClick = onOpenSettings) {
                                 Icon(Icons.Outlined.Settings, null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Configure Free API Key")
+                                Text("Configure AI & GitHub")
                             }
                         }
                     } else null
                 )
 
                 val quickPrompts = listOf(
-                    "Explain the structure of this repo",
-                    "Add a clean README.md with setup steps",
-                    "Review my pinned file for bugs"
+                    "Scaffold a new Android Kotlin Compose app with .github/workflows/build.yml",
+                    "Inspect this repo and propose a useful feature improvement",
+                    "Review my pinned file for bugs and simplify it"
                 )
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -362,7 +372,7 @@ fun ChatScreen(
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = "Thinking with ${state.settings.activeModel.substringAfterLast('/')}...",
+                                text = "Thinking with ${state.settings.provider.shortName} · ${state.settings.activeModel.substringAfterLast('/')}...",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -372,7 +382,6 @@ fun ChatScreen(
             }
         }
 
-        // Composer bar anchored neatly above keyboard
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
             Row(
@@ -388,7 +397,7 @@ fun ChatScreen(
                     modifier = Modifier.weight(1f),
                     placeholder = {
                         Text(
-                            text = if (state.activeRepo != null) "Ask or edit ${state.activeRepo.name}..."
+                            text = if (state.activeRepo != null) "Build or edit ${state.activeRepo.name}..."
                             else "Ask a coding question...",
                             style = MaterialTheme.typography.bodyMedium,
                             maxLines = 1,
@@ -445,10 +454,7 @@ fun ChatScreen(
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 24.dp)
             ) {
-                Text(
-                    text = "Attach repo file to Chat",
-                    style = MaterialTheme.typography.titleMedium
-                )
+                Text("Attach repo file to Chat", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = search,
@@ -469,9 +475,7 @@ fun ChatScreen(
                             .fillMaxWidth()
                             .padding(24.dp),
                         contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(24.dp))
-                    }
+                    ) { CircularProgressIndicator(modifier = Modifier.size(24.dp)) }
                 } else if (filtered.isEmpty()) {
                     Text(
                         text = "No matching files found in tree.",
@@ -565,11 +569,7 @@ private fun ChatMessageBubble(
             Surface(
                 modifier = Modifier.fillMaxWidth(0.96f),
                 shape = RoundedCornerShape(4.dp, 16.dp, 16.dp, 16.dp),
-                color = if (message.isError) {
-                    pocketColors.diffRemovedBg
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainer
-                },
+                color = if (message.isError) pocketColors.diffRemovedBg else MaterialTheme.colorScheme.surfaceContainer,
                 border = BorderStroke(
                     1.dp,
                     if (message.isError) pocketColors.diffRemovedBar.copy(alpha = 0.5f)
@@ -580,6 +580,15 @@ private fun ChatMessageBubble(
                     modifier = Modifier.padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    if (!message.modelUsed.isNullOrBlank()) {
+                        Text(
+                            text = message.modelUsed,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = if (message.modelUsed.contains("fallback")) pocketColors.accentAmber else pocketColors.subtleText
+                        )
+                    }
+
                     MarkdownText(
                         text = message.text,
                         textColor = if (message.isError) pocketColors.diffRemovedText else MaterialTheme.colorScheme.onSurface

@@ -22,9 +22,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.RocketLaunch
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -50,6 +53,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -58,8 +63,14 @@ import androidx.compose.ui.unit.sp
 import com.pocketcoder.app.data.model.AiProvider
 import com.pocketcoder.app.data.model.AppSettings
 import com.pocketcoder.app.data.model.ThemeMode
+import com.pocketcoder.app.ui.components.StatusBadge
 import com.pocketcoder.app.ui.theme.LocalPocketColors
 import com.pocketcoder.app.ui.viewmodel.MainUiState
+
+private const val PREFILLED_PAT_URL =
+    "https://github.com/settings/tokens/new?description=PocketCoder&scopes=repo,workflow"
+private const val FINE_GRAINED_PAT_URL =
+    "https://github.com/settings/personal-access-tokens/new"
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -71,19 +82,24 @@ fun SettingsScreen(
     onTestAiConnection: () -> Unit,
     onRefreshModels: () -> Unit,
     onVerifyGitHub: () -> Unit,
+    onOpenUrl: (String) -> Unit,
+    onOpenSelfRepo: () -> Unit,
     onClearSecrets: () -> Unit,
     onClearChat: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val settings = state.settings
     val pocketColors = LocalPocketColors.current
+    val clipboard = LocalClipboardManager.current
     var showAiKey by remember { mutableStateOf(false) }
     var showGitHubToken by remember { mutableStateOf(false) }
     var showClearDialog by remember { mutableStateOf(false) }
 
     val availableModels = when (settings.provider) {
         AiProvider.GEMINI -> state.geminiModels
+        AiProvider.GROQ -> state.groqModels
         AiProvider.OPENROUTER -> state.openRouterModels
+        AiProvider.CUSTOM -> state.customModels
     }
 
     Column(
@@ -97,9 +113,15 @@ fun SettingsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text("Settings", style = MaterialTheme.typography.titleLarge)
+                    StatusBadge(
+                        text = "${settings.configuredProviderCount}/4 AI ready",
+                        containerColor = if (settings.configuredProviderCount > 0) pocketColors.diffAddedBg else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = if (settings.configuredProviderCount > 0) pocketColors.accentGreen else pocketColors.subtleText
+                    )
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
@@ -112,21 +134,21 @@ fun SettingsScreen(
                 .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // AI Backend Section
+            // AI Providers & Auto-Fallback
             SettingsCard(
                 icon = Icons.Outlined.AutoAwesome,
-                title = "Free AI Backend",
-                subtitle = "Keys stay encrypted in Android Keystore and connect straight to the provider."
+                title = "AI Providers & Auto-Fallback",
+                subtitle = "Stack multiple free keys or connect local Ollama for uninterrupted coding."
             ) {
-                Text("Provider", style = MaterialTheme.typography.labelMedium, color = pocketColors.subtleText)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AiProvider.entries.forEach { provider ->
+                        val configured = settings.isProviderConfigured(provider)
                         FilterChip(
                             selected = settings.provider == provider,
                             onClick = { onSetProvider(provider) },
                             label = {
                                 Text(
-                                    text = if (provider == AiProvider.GEMINI) "Gemini Free" else "OpenRouter Free",
+                                    text = if (configured) "${provider.shortName} ✓" else provider.shortName,
                                     fontSize = 12.sp
                                 )
                             }
@@ -134,11 +156,33 @@ fun SettingsScreen(
                     }
                 }
 
-                Text(
-                    text = "Get a free key at ${settings.provider.keyUrl} (no credit card required).",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = pocketColors.accentBlue
-                )
+                if (settings.provider == AiProvider.CUSTOM) {
+                    OutlinedTextField(
+                        value = settings.customBaseUrl,
+                        onValueChange = { url -> onUpdateSettings { it.copy(customBaseUrl = url) } },
+                        label = { Text("OpenAI-Compatible Base URL") },
+                        placeholder = { Text("http://127.0.0.1:11434/v1") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                    )
+                    Text(
+                        text = "Supports local Ollama/llama.cpp on 127.0.0.1 (unlimited), Cerebras, NVIDIA NIM, Mistral, or DeepSeek HTTPS endpoints.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = pocketColors.subtleText
+                    )
+                } else {
+                    OutlinedButton(
+                        onClick = { onOpenUrl(settings.provider.keyUrl) },
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Icon(Icons.Outlined.OpenInBrowser, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Get Free ${settings.provider.shortName} API Key", fontSize = 12.sp)
+                    }
+                }
 
                 OutlinedTextField(
                     value = settings.activeApiKey,
@@ -146,30 +190,39 @@ fun SettingsScreen(
                         onUpdateSettings { current ->
                             when (current.provider) {
                                 AiProvider.GEMINI -> current.copy(geminiApiKey = key)
+                                AiProvider.GROQ -> current.copy(groqApiKey = key)
                                 AiProvider.OPENROUTER -> current.copy(openRouterApiKey = key)
+                                AiProvider.CUSTOM -> current.copy(customApiKey = key)
                             }
                         }
                     },
-                    label = {
-                        Text(
-                            if (settings.provider == AiProvider.GEMINI) "Gemini API Key"
-                            else "OpenRouter API Key"
-                        )
-                    },
-                    placeholder = {
-                        Text(
-                            if (settings.provider == AiProvider.GEMINI) "AIza..."
-                            else "sk-or-v1-..."
-                        )
-                    },
+                    label = { Text("${settings.provider.shortName} API Key") },
+                    placeholder = { Text(settings.provider.keyPlaceholder) },
                     singleLine = true,
                     visualTransformation = if (showAiKey) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
-                        IconButton(onClick = { showAiKey = !showAiKey }) {
-                            Icon(
-                                if (showAiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                contentDescription = "Toggle key visibility"
-                            )
+                        Row {
+                            IconButton(onClick = {
+                                val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                                if (pasted.isNotEmpty()) {
+                                    onUpdateSettings { current ->
+                                        when (current.provider) {
+                                            AiProvider.GEMINI -> current.copy(geminiApiKey = pasted)
+                                            AiProvider.GROQ -> current.copy(groqApiKey = pasted)
+                                            AiProvider.OPENROUTER -> current.copy(openRouterApiKey = pasted)
+                                            AiProvider.CUSTOM -> current.copy(customApiKey = pasted)
+                                        }
+                                    }
+                                }
+                            }) {
+                                Icon(Icons.Outlined.ContentPaste, contentDescription = "Paste API key")
+                            }
+                            IconButton(onClick = { showAiKey = !showAiKey }) {
+                                Icon(
+                                    if (showAiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = "Toggle key visibility"
+                                )
+                            }
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -183,7 +236,9 @@ fun SettingsScreen(
                         onUpdateSettings { current ->
                             when (current.provider) {
                                 AiProvider.GEMINI -> current.copy(geminiModel = model)
+                                AiProvider.GROQ -> current.copy(groqModel = model)
                                 AiProvider.OPENROUTER -> current.copy(openRouterModel = model)
+                                AiProvider.CUSTOM -> current.copy(customModel = model)
                             }
                         }
                     },
@@ -209,7 +264,9 @@ fun SettingsScreen(
                                     onUpdateSettings { current ->
                                         when (current.provider) {
                                             AiProvider.GEMINI -> current.copy(geminiModel = model.id)
+                                            AiProvider.GROQ -> current.copy(groqModel = model.id)
                                             AiProvider.OPENROUTER -> current.copy(openRouterModel = model.id)
+                                            AiProvider.CUSTOM -> current.copy(customModel = model.id)
                                         }
                                     }
                                 },
@@ -249,6 +306,27 @@ fun SettingsScreen(
                             }
                         }
                     }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Auto-fallback on rate limit (429)", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Automatically rotates across backup free models & other configured providers.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = pocketColors.subtleText
+                        )
+                    }
+                    Switch(
+                        checked = settings.autoFallbackProviders,
+                        onCheckedChange = { enabled ->
+                            onUpdateSettings { it.copy(autoFallbackProviders = enabled) }
+                        }
+                    )
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -293,31 +371,60 @@ fun SettingsScreen(
                 }
 
                 Text(
-                    text = "Free-tier note: Providers may review prompts sent on free tiers to improve models. Avoid sending production secrets.",
+                    text = "Free-tier note: Cloud providers may enforce RPM/RPD caps and review prompts. Add keys across multiple providers (or a local Ollama URL) for continuous coding.",
                     style = MaterialTheme.typography.labelSmall,
                     color = pocketColors.subtleText
                 )
             }
 
-            // GitHub PAT Section
+            // Easy GitHub Linking
             SettingsCard(
                 icon = Icons.Outlined.Key,
-                title = "GitHub Integration",
-                subtitle = "Create a fine-grained PAT with Contents: Read & Write (and Metadata: Read)."
+                title = "Easy GitHub Setup",
+                subtitle = "Generate a pre-filled token in 1 tap, paste it below, and verify."
             ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { onOpenUrl(PREFILLED_PAT_URL) },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                    ) {
+                        Icon(Icons.Outlined.OpenInBrowser, null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("1-Tap Token (repo+workflow)", fontSize = 11.sp)
+                    }
+                    OutlinedButton(
+                        onClick = { onOpenUrl(FINE_GRAINED_PAT_URL) },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Text("Fine-grained", fontSize = 11.sp)
+                    }
+                }
+
                 OutlinedTextField(
                     value = settings.githubToken,
                     onValueChange = { token -> onUpdateSettings { it.copy(githubToken = token) } },
                     label = { Text("Personal Access Token (PAT)") },
-                    placeholder = { Text("github_pat_... or ghp_...") },
+                    placeholder = { Text("ghp_... or github_pat_...") },
                     singleLine = true,
                     visualTransformation = if (showGitHubToken) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
-                        IconButton(onClick = { showGitHubToken = !showGitHubToken }) {
-                            Icon(
-                                if (showGitHubToken) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                contentDescription = "Toggle PAT visibility"
-                            )
+                        Row {
+                            IconButton(onClick = {
+                                val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                                if (pasted.isNotEmpty()) {
+                                    onUpdateSettings { it.copy(githubToken = pasted) }
+                                    onVerifyGitHub()
+                                }
+                            }) {
+                                Icon(Icons.Outlined.ContentPaste, contentDescription = "Paste and verify PAT")
+                            }
+                            IconButton(onClick = { showGitHubToken = !showGitHubToken }) {
+                                Icon(
+                                    if (showGitHubToken) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = "Toggle PAT visibility"
+                                )
+                            }
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -350,7 +457,32 @@ fun SettingsScreen(
                 }
             }
 
-            // Preferences Section
+            // Self-Improvement Configuration
+            SettingsCard(
+                icon = Icons.Outlined.RocketLaunch,
+                title = "Self-Improvement Repo",
+                subtitle = "Let PocketCoder open, edit, fix CI, and rebuild its own APK."
+            ) {
+                OutlinedTextField(
+                    value = settings.selfRepoFullName,
+                    onValueChange = { repo -> onUpdateSettings { it.copy(selfRepoFullName = repo) } },
+                    label = { Text("PocketCoder Repository (owner/repo)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                )
+                OutlinedButton(
+                    onClick = onOpenSelfRepo,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Outlined.RocketLaunch, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Open PocketCoder Repo in Chat")
+                }
+            }
+
+            // Appearance & Behavior
             SettingsCard(
                 icon = Icons.Outlined.Security,
                 title = "Appearance & Behavior",
@@ -418,7 +550,7 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
             title = { Text("Clear saved credentials?") },
-            text = { Text("This deletes your Gemini API key, OpenRouter API key, and GitHub PAT from this device.") },
+            text = { Text("This deletes all saved AI API keys and your GitHub PAT from this device.") },
             confirmButton = {
                 Button(
                     onClick = {
@@ -437,7 +569,7 @@ fun SettingsScreen(
 
 @Composable
 private fun SettingsCard(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     title: String,
     subtitle: String,
     content: @Composable () -> Unit

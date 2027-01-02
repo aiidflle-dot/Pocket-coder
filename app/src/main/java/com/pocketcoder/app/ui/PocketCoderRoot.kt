@@ -1,6 +1,7 @@
 package com.pocketcoder.app.ui
 
 import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
@@ -41,6 +42,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.pocketcoder.app.ui.screens.ActionsSheet
 import com.pocketcoder.app.ui.screens.ChatScreen
 import com.pocketcoder.app.ui.screens.DiffReviewDialog
 import com.pocketcoder.app.ui.screens.EditorScreen
@@ -104,11 +106,16 @@ fun PocketCoderRoot(viewModel: MainViewModel) {
                     }
                     context.startActivity(Intent.createChooser(sendIntent, "Share ${event.file.name}"))
                 }
+                is UiEvent.OpenUrl -> {
+                    runCatching {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(event.url))
+                        context.startActivity(intent)
+                    }
+                }
             }
         }
     }
 
-    // Automatically hide bottom navigation while mobile keyboard is open to maximize coding/chat space.
     val isKeyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
     Scaffold(
@@ -168,6 +175,8 @@ fun PocketCoderRoot(viewModel: MainViewModel) {
                     onSendPrompt = { viewModel.sendChatMessage(it) },
                     onOpenSettings = { viewModel.selectTab(AppTab.SETTINGS) },
                     onOpenRepo = { viewModel.selectTab(AppTab.REPO) },
+                    onOpenSelfRepo = { viewModel.openSelfRepoAndFocusChat() },
+                    onOpenActions = { viewModel.openActionsSheet() },
                     onPinFile = { viewModel.pinFileToContext(it) },
                     onUnpinFile = { viewModel.unpinFile(it) },
                     onReviewChanges = { changes, msg, msgId ->
@@ -182,6 +191,9 @@ fun PocketCoderRoot(viewModel: MainViewModel) {
                     state = state,
                     onRefreshRepos = { viewModel.loadRepos() },
                     onOpenManualRepo = { viewModel.openRepoByFullName(it) },
+                    onCreateRepo = { name, desc, priv -> viewModel.createNewGitHubRepo(name, desc, priv) },
+                    onOpenSelfRepo = { viewModel.openSelfRepoAndFocusChat() },
+                    onOpenActions = { viewModel.openActionsSheet() },
                     onSelectRepo = { viewModel.selectRepo(it) },
                     onClearRepo = { viewModel.clearActiveRepo() },
                     onSelectBranch = { viewModel.selectBranch(it) },
@@ -233,11 +245,25 @@ fun PocketCoderRoot(viewModel: MainViewModel) {
                     onTestAiConnection = { viewModel.testAiConnection() },
                     onRefreshModels = { viewModel.refreshProviderModels() },
                     onVerifyGitHub = { viewModel.verifyGitHubToken() },
+                    onOpenUrl = { viewModel.openExternalUrl(it) },
+                    onOpenSelfRepo = { viewModel.openSelfRepoAndFocusChat() },
                     onClearSecrets = { viewModel.clearSecrets() },
                     onClearChat = { viewModel.clearChatHistory() }
                 )
             }
         }
+    }
+
+    if (state.showActionsSheet) {
+        ActionsSheet(
+            state = state,
+            onDismiss = { viewModel.dismissActionsSheet() },
+            onRefresh = { viewModel.loadWorkflowRuns() },
+            onTriggerBuild = { viewModel.triggerCiBuild(it) },
+            onRerunFailed = { viewModel.rerunCiFailedJobs(it) },
+            onFixWithAi = { viewModel.sendCiFailureToAi(it) },
+            onOpenUrl = { viewModel.openExternalUrl(it) }
+        )
     }
 
     state.pendingCommitBundle?.let { bundle ->
@@ -246,7 +272,9 @@ fun PocketCoderRoot(viewModel: MainViewModel) {
             defaultBranchName = state.activeRepo?.defaultBranch,
             isCommitting = state.isCommitting,
             onDismiss = { viewModel.dismissDiffSheet() },
-            onCommit = { msg, newBranch -> viewModel.commitPendingBundle(msg, newBranch) }
+            onCommit = { msg, newBranch, openPr ->
+                viewModel.commitPendingBundle(msg, newBranch, openPr)
+            }
         )
     }
 }

@@ -24,17 +24,21 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.RocketLaunch
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -71,6 +75,9 @@ fun RepoScreen(
     state: MainUiState,
     onRefreshRepos: () -> Unit,
     onOpenManualRepo: (String) -> Unit,
+    onCreateRepo: (name: String, description: String, isPrivate: Boolean) -> Unit,
+    onOpenSelfRepo: () -> Unit,
+    onOpenActions: () -> Unit,
     onSelectRepo: (GitHubRepo) -> Unit,
     onClearRepo: () -> Unit,
     onSelectBranch: (String) -> Unit,
@@ -89,6 +96,8 @@ fun RepoScreen(
             state = state,
             onRefreshRepos = onRefreshRepos,
             onOpenManualRepo = onOpenManualRepo,
+            onCreateRepo = onCreateRepo,
+            onOpenSelfRepo = onOpenSelfRepo,
             onSelectRepo = onSelectRepo,
             onOpenSettings = onOpenSettings,
             modifier = modifier
@@ -98,6 +107,7 @@ fun RepoScreen(
             repo = activeRepo,
             state = state,
             onBackToRepos = onClearRepo,
+            onOpenActions = onOpenActions,
             onSelectBranch = onSelectBranch,
             onCreateBranch = onCreateBranch,
             onNavigateDir = onNavigateDir,
@@ -116,12 +126,15 @@ private fun RepoPickerView(
     state: MainUiState,
     onRefreshRepos: () -> Unit,
     onOpenManualRepo: (String) -> Unit,
+    onCreateRepo: (name: String, description: String, isPrivate: Boolean) -> Unit,
+    onOpenSelfRepo: () -> Unit,
     onSelectRepo: (GitHubRepo) -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var showManualDialog by remember { mutableStateOf(false) }
+    var showCreateRepoDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -137,16 +150,19 @@ private fun RepoPickerView(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text("GitHub Repos", style = MaterialTheme.typography.titleMedium)
                         Text(
                             text = state.githubUser?.let { "Signed in as @${it.login}" }
-                                ?: "Browse & edit repositories",
+                                ?: "Browse, create & edit repositories",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Row {
+                        IconButton(onClick = { showCreateRepoDialog = true }) {
+                            Icon(Icons.Outlined.CreateNewFolder, contentDescription = "Create new GitHub repo")
+                        }
                         IconButton(onClick = { showManualDialog = true }) {
                             Icon(Icons.Outlined.Add, contentDescription = "Open owner/repo")
                         }
@@ -155,6 +171,35 @@ private fun RepoPickerView(
                         }
                     }
                 }
+
+                // Quick action pills
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(start = 14.dp, end = 14.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { showCreateRepoDialog = true },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Icon(Icons.Outlined.CreateNewFolder, null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("New App Repo", fontSize = 11.5.sp)
+                    }
+                    OutlinedButton(
+                        onClick = onOpenSelfRepo,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Icon(Icons.Outlined.RocketLaunch, null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Improve PocketCoder", fontSize = 11.5.sp)
+                    }
+                }
+
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
@@ -189,7 +234,7 @@ private fun RepoPickerView(
                     icon = Icons.Outlined.FolderOpen,
                     title = if (state.settings.githubToken.isBlank()) "Connect GitHub" else "No repositories found",
                     subtitle = state.repoError
-                        ?: "Paste a GitHub Personal Access Token in Settings to browse private and public repositories, or tap + to open a public owner/repo.",
+                        ?: "Use 1-Tap Token Setup in Settings to link GitHub, create new app repos, or open a public owner/repo.",
                     action = {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(onClick = onOpenSettings) { Text("Settings") }
@@ -237,6 +282,55 @@ private fun RepoPickerView(
             },
             dismissButton = {
                 TextButton(onClick = { showManualDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showCreateRepoDialog) {
+        var repoName by remember { mutableStateOf("") }
+        var repoDesc by remember { mutableStateOf("") }
+        var isPrivate by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { showCreateRepoDialog = false },
+            title = { Text("Create New GitHub Repo") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = repoName,
+                        onValueChange = { repoName = it },
+                        label = { Text("Repository name") },
+                        placeholder = { Text("my-android-app") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = repoDesc,
+                        onValueChange = { repoDesc = it },
+                        label = { Text("Description (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.clickable { isPrivate = !isPrivate }
+                    ) {
+                        Checkbox(checked = isPrivate, onCheckedChange = { isPrivate = it })
+                        Spacer(Modifier.width(4.dp))
+                        Text("Private repository", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showCreateRepoDialog = false
+                        onCreateRepo(repoName, repoDesc, isPrivate)
+                    },
+                    enabled = repoName.isNotBlank()
+                ) { Text("Create") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateRepoDialog = false }) { Text("Cancel") }
             }
         )
     }
@@ -311,6 +405,7 @@ private fun RepoBrowserView(
     repo: GitHubRepo,
     state: MainUiState,
     onBackToRepos: () -> Unit,
+    onOpenActions: () -> Unit,
     onSelectBranch: (String) -> Unit,
     onCreateBranch: (String) -> Unit,
     onNavigateDir: (String) -> Unit,
@@ -336,7 +431,7 @@ private fun RepoBrowserView(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = onBackToRepos) {
@@ -358,15 +453,15 @@ private fun RepoBrowserView(
                     Box {
                         OutlinedButton(
                             onClick = { showBranchMenu = true },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                             modifier = Modifier.height(34.dp)
                         ) {
-                            Icon(Icons.Outlined.Code, null, modifier = Modifier.size(14.dp))
+                            Icon(Icons.Outlined.Code, null, modifier = Modifier.size(13.dp))
                             Spacer(Modifier.width(4.dp))
                             Text(
                                 text = state.activeBranch,
                                 fontFamily = FontFamily.Monospace,
-                                fontSize = 11.5.sp,
+                                fontSize = 11.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -400,6 +495,13 @@ private fun RepoBrowserView(
                             )
                         }
                     }
+                    IconButton(onClick = onOpenActions) {
+                        Icon(
+                            Icons.Outlined.Build,
+                            contentDescription = "GitHub Actions CI & APKs",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     IconButton(onClick = { showNewFileDialog = true }) {
                         Icon(Icons.Outlined.Add, contentDescription = "New repo file")
                     }
@@ -408,7 +510,6 @@ private fun RepoBrowserView(
                     }
                 }
 
-                // Breadcrumbs bar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -458,7 +559,7 @@ private fun RepoBrowserView(
             EmptyStatePanel(
                 icon = Icons.Outlined.FolderOpen,
                 title = "Empty directory",
-                subtitle = "Tap + above to create a new file in this repository.",
+                subtitle = "Tap + above to create a new file in this repository, or ask Chat to scaffold a whole app.",
                 action = { Button(onClick = { showNewFileDialog = true }) { Text("Create File") } }
             )
         } else {

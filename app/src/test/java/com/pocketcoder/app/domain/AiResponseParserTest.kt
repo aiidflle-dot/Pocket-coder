@@ -60,4 +60,19 @@ class AiResponseParserTest {
         assertEquals(1, parsed.changes.size)
         assertEquals("print(\"hi\")", parsed.changes[0].newContent)
     }
+
+    @Test
+    fun parsesSingleQuotedFileAndReadAttributes() {
+        val raw = """
+            <<<READ_FILE path='build.gradle.kts'>>>
+            <<<FILE path='notes/todo.md' action='write'>>>
+            - ship v2
+            <<<END_FILE>>>
+        """.trimIndent()
+        val parsed = AiResponseParser.parse(raw)
+        assertEquals(listOf("build.gradle.kts"), parsed.readRequests)
+        assertEquals(1, parsed.changes.size)
+        assertEquals("notes/todo.md", parsed.changes[0].path)
+        assertEquals("- ship v2", parsed.changes[0].newContent)
+    }
 }

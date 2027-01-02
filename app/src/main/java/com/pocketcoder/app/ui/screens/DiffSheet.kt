@@ -7,10 +7,10 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -70,7 +70,7 @@ fun DiffReviewDialog(
     defaultBranchName: String?,
     isCommitting: Boolean,
     onDismiss: () -> Unit,
-    onCommit: (commitMessage: String, newBranchName: String?) -> Unit
+    onCommit: (commitMessage: String, newBranchName: String?, openPullRequest: Boolean) -> Unit
 ) {
     val pocketColors = LocalPocketColors.current
     var selectedFileIdx by remember(bundle) { mutableIntStateOf(0) }
@@ -78,6 +78,7 @@ fun DiffReviewDialog(
     var showFullFile by remember { mutableStateOf(false) }
     var commitMessage by remember(bundle) { mutableStateOf(bundle.defaultCommitMessage) }
     var createBranch by remember { mutableStateOf(false) }
+    var openPullRequest by remember { mutableStateOf(false) }
     var branchName by remember(bundle) {
         mutableStateOf("pocketcoder/${System.currentTimeMillis() % 10000}")
     }
@@ -115,7 +116,6 @@ fun DiffReviewDialog(
             color = MaterialTheme.colorScheme.background
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Header
                 Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, tonalElevation = 2.dp) {
                     Column {
                         Row(
@@ -128,10 +128,7 @@ fun DiffReviewDialog(
                                 Icon(Icons.Outlined.Close, contentDescription = "Close diff")
                             }
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Diff Preview",
-                                    style = MaterialTheme.typography.titleMedium
-                                )
+                                Text("Diff Preview", style = MaterialTheme.typography.titleMedium)
                                 Text(
                                     text = "${bundle.owner}/${bundle.repo}@${bundle.branch}",
                                     style = MaterialTheme.typography.labelSmall,
@@ -150,7 +147,6 @@ fun DiffReviewDialog(
                             }
                         }
 
-                        // Multi-file selector tabs
                         if (bundle.changes.size > 1) {
                             Row(
                                 modifier = Modifier
@@ -175,7 +171,6 @@ fun DiffReviewDialog(
                             }
                         }
 
-                        // File stats bar
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -243,11 +238,38 @@ fun DiffReviewDialog(
                                 }
                             }
                         }
+
+                        if (diffResult.isTruncated) {
+                            Surface(
+                                color = pocketColors.accentAmber.copy(alpha = 0.16f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Large file diff preview truncated for performance. The full file will still be committed.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = pocketColors.accentAmber,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                        if (activeChange.action == ChangeAction.DELETE && activeChange.originalContent == null) {
+                            Surface(
+                                color = pocketColors.diffRemovedBg,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "This file will be permanently deleted from '${bundle.branch}' (original content was not cached).",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = pocketColors.diffRemovedText,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
                 }
 
-                // Unified mobile-friendly diff body
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -283,7 +305,6 @@ fun DiffReviewDialog(
                     }
                 }
 
-                // Commit composer footer
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, tonalElevation = 2.dp) {
                     Column(
@@ -299,7 +320,7 @@ fun DiffReviewDialog(
                                 border = BorderStroke(1.dp, pocketColors.accentAmber.copy(alpha = 0.4f))
                             ) {
                                 Text(
-                                    text = "Direct push to default branch '${bundle.branch}'. Toggle below to commit to a new branch instead.",
+                                    text = "Direct push to default branch '${bundle.branch}'. Toggle below to commit to a new branch (+ optional PR).",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = pocketColors.accentAmber,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
@@ -343,13 +364,29 @@ fun DiffReviewDialog(
                                 shape = RoundedCornerShape(10.dp),
                                 textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
                             )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.clickable { openPullRequest = !openPullRequest }
+                            ) {
+                                Checkbox(
+                                    checked = openPullRequest,
+                                    onCheckedChange = { openPullRequest = it },
+                                    modifier = Modifier.size(28.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Open a Pull Request into '${bundle.branch}'",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
                         }
 
                         Button(
                             onClick = {
                                 onCommit(
                                     commitMessage,
-                                    if (createBranch) branchName else null
+                                    if (createBranch) branchName else null,
+                                    createBranch && openPullRequest
                                 )
                             },
                             enabled = !isCommitting && commitMessage.isNotBlank() && (!createBranch || branchName.isNotBlank()),

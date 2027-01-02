@@ -11,10 +11,12 @@ import com.pocketcoder.app.data.model.ChatMessage
 import com.pocketcoder.app.data.model.DefaultModels
 import com.pocketcoder.app.data.model.EditorDocument
 import com.pocketcoder.app.data.model.EditorSource
+import com.pocketcoder.app.data.model.GitHubArtifact
 import com.pocketcoder.app.data.model.GitHubBranch
 import com.pocketcoder.app.data.model.GitHubContentItem
 import com.pocketcoder.app.data.model.GitHubRepo
 import com.pocketcoder.app.data.model.GitHubUser
+import com.pocketcoder.app.data.model.GitHubWorkflowRun
 import com.pocketcoder.app.data.model.LocalFileEntry
 import com.pocketcoder.app.data.model.MessageRole
 import com.pocketcoder.app.data.model.ModelOption
@@ -50,7 +52,9 @@ data class MainUiState(
     val activeTab: AppTab = AppTab.CHAT,
     val settings: AppSettings = AppSettings(),
     val geminiModels: List<ModelOption> = DefaultModels.gemini,
+    val groqModels: List<ModelOption> = DefaultModels.groq,
     val openRouterModels: List<ModelOption> = DefaultModels.openRouter,
+    val customModels: List<ModelOption> = DefaultModels.custom,
     val isRefreshingModels: Boolean = false,
     val isTestingAi: Boolean = false,
     val aiStatusText: String? = null,
@@ -73,6 +77,14 @@ data class MainUiState(
     val repoTree: List<RepoTreeEntry> = emptyList(),
     val isLoadingTree: Boolean = false,
 
+    // GitHub Actions CI state (for Self-Improve & app APK builds)
+    val showActionsSheet: Boolean = false,
+    val workflowRuns: List<GitHubWorkflowRun> = emptyList(),
+    val runArtifacts: Map<Long, List<GitHubArtifact>> = emptyMap(),
+    val isLoadingActions: Boolean = false,
+    val actionsError: String? = null,
+    val isFetchingCiLog: Boolean = false,
+
     // Chat & pinned context
     val messages: List<ChatMessage> = emptyList(),
     val isSendingChat: Boolean = false,
@@ -90,6 +102,7 @@ sealed interface UiEvent {
     data class Toast(val message: String, val isError: Boolean = false) : UiEvent
     data class ShareFile(val file: File, val mimeType: String) : UiEvent
     data class RequestSafSave(val suggestedName: String, val content: String) : UiEvent
+    data class OpenUrl(val url: String) : UiEvent
 }
 
 class MainViewModel(
@@ -102,7 +115,7 @@ class MainViewModel(
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
-    private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 8)
+    private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 12)
     val events: SharedFlow<UiEvent> = _events.asSharedFlow()
 
     init {
@@ -128,6 +141,10 @@ class MainViewModel(
         _uiState.update { it.copy(activeTab = tab) }
     }
 
+    fun openExternalUrl(url: String) {
+        _events.tryEmit(UiEvent.OpenUrl(url))
+    }
+
     // -------------------------------------------------------------------------
     // Settings
     // -------------------------------------------------------------------------
@@ -147,8 +164,7 @@ class MainViewModel(
         val settings = _uiState.value.settings
         _uiState.update { it.copy(isTestingAi = true, aiStatusText = null, aiStatusIsError = false) }
         viewModelScope.launch {
-            val result = aiClient.testConnection(settings)
-            result.fold(
+            aiClient.testConnection(settings).fold(
                 onSuccess = { msg ->
                     _uiState.update {
                         it.copy(isTestingAi = false, aiStatusText = msg, aiStatusIsError = false)
@@ -171,8 +187,7 @@ class MainViewModel(
         val settings = _uiState.value.settings
         _uiState.update { it.copy(isRefreshingModels = true, aiStatusText = null, aiStatusIsError = false) }
         viewModelScope.launch {
-            val result = aiClient.fetchModels(settings.provider, settings.activeApiKey)
-            result.fold(
+            aiClient.fetchModels(settings).fold(
                 onSuccess = { models ->
                     if (models.isEmpty()) {
                         _uiState.update {
@@ -184,17 +199,30 @@ class MainViewModel(
                         }
                     } else {
                         _uiState.update { state ->
+                            val label = settings.provider.shortName
                             when (settings.provider) {
                                 AiProvider.GEMINI -> state.copy(
                                     geminiModels = models,
                                     isRefreshingModels = false,
-                                    aiStatusText = "Loaded ${models.size} Gemini models.",
+                                    aiStatusText = "Loaded ${models.size} $label models.",
+                                    aiStatusIsError = false
+                                )
+                                AiProvider.GROQ -> state.copy(
+                                    groqModels = models,
+                                    isRefreshingModels = false,
+                                    aiStatusText = "Loaded ${models.size} $label models.",
                                     aiStatusIsError = false
                                 )
                                 AiProvider.OPENROUTER -> state.copy(
                                     openRouterModels = models,
                                     isRefreshingModels = false,
-                                    aiStatusText = "Loaded ${models.size} free OpenRouter models.",
+                                    aiStatusText = "Loaded ${models.size} free $label models.",
+                                    aiStatusIsError = false
+                                )
+                                AiProvider.CUSTOM -> state.copy(
+                                    customModels = models,
+                                    isRefreshingModels = false,
+                                    aiStatusText = "Loaded ${models.size} $label models.",
                                     aiStatusIsError = false
                                 )
                             }
@@ -264,7 +292,9 @@ class MainViewModel(
             it.copy(
                 settings = it.settings.copy(
                     geminiApiKey = "",
+                    groqApiKey = "",
                     openRouterApiKey = "",
+                    customApiKey = "",
                     githubToken = ""
                 ),
                 githubUser = null,
@@ -283,14 +313,14 @@ class MainViewModel(
     }
 
     // -------------------------------------------------------------------------
-    // GitHub Browsing
+    // GitHub Browsing, Creation & Self-Improve Shortcut
     // -------------------------------------------------------------------------
 
     fun loadRepos() {
         val token = _uiState.value.settings.githubToken
         if (token.isBlank()) {
             _uiState.update {
-                it.copy(repoError = "Add a GitHub PAT in Settings to list your repositories, or open a public owner/repo manually.")
+                it.copy(repoError = "Connect a GitHub PAT in Settings to manage your repositories, or open a public owner/repo.")
             }
             return
         }
@@ -312,7 +342,43 @@ class MainViewModel(
         }
     }
 
-    fun openRepoByFullName(fullNameInput: String) {
+    fun createNewGitHubRepo(name: String, description: String, isPrivate: Boolean) {
+        val token = _uiState.value.settings.githubToken
+        if (token.isBlank()) {
+            emitToast("Add a GitHub PAT in Settings first", isError = true)
+            return
+        }
+        _uiState.update { it.copy(isLoadingRepos = true, repoError = null) }
+        viewModelScope.launch {
+            gitHubClient.createRepo(token, name, description, isPrivate, autoInit = true).fold(
+                onSuccess = { repo ->
+                    _uiState.update { state ->
+                        state.copy(
+                            isLoadingRepos = false,
+                            repos = listOf(repo) + state.repos.filterNot { it.id == repo.id }
+                        )
+                    }
+                    selectRepo(repo)
+                    emitToast("Created ${repo.fullName}")
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(isLoadingRepos = false, repoError = err.message) }
+                    emitToast(err.message ?: "Failed to create repository", isError = true)
+                }
+            )
+        }
+    }
+
+    fun openSelfRepoAndFocusChat() {
+        val selfRepo = _uiState.value.settings.selfRepoFullName
+        if (selfRepo.isBlank() || !selfRepo.contains('/')) {
+            emitToast("Set your PocketCoder repo (owner/repo) in Settings", isError = true)
+            return
+        }
+        openRepoByFullName(selfRepo, switchToChat = true)
+    }
+
+    fun openRepoByFullName(fullNameInput: String, switchToChat: Boolean = false) {
         val parts = fullNameInput.trim().removePrefix("https://github.com/").removeSuffix(".git")
             .split('/').filter { it.isNotBlank() }
         if (parts.size < 2) {
@@ -325,8 +391,14 @@ class MainViewModel(
         viewModelScope.launch {
             gitHubClient.getRepo(_uiState.value.settings.githubToken, owner, repoName).fold(
                 onSuccess = { repo ->
-                    _uiState.update { it.copy(isLoadingRepos = false) }
+                    _uiState.update {
+                        it.copy(
+                            isLoadingRepos = false,
+                            activeTab = if (switchToChat) AppTab.CHAT else it.activeTab
+                        )
+                    }
                     selectRepo(repo)
+                    if (switchToChat) emitToast("Loaded ${repo.fullName} for Self-Improve")
                 },
                 onFailure = { err ->
                     _uiState.update { it.copy(isLoadingRepos = false, repoError = err.message) }
@@ -347,6 +419,8 @@ class MainViewModel(
                 directoryItems = emptyList(),
                 branches = emptyList(),
                 repoTree = emptyList(),
+                workflowRuns = emptyList(),
+                runArtifacts = emptyMap(),
                 pinnedFiles = if (it.activeRepo?.fullName == repo.fullName) it.pinnedFiles else emptyList()
             )
         }
@@ -362,7 +436,8 @@ class MainViewModel(
                 directoryItems = emptyList(),
                 currentDirPath = "",
                 branches = emptyList(),
-                repoTree = emptyList()
+                repoTree = emptyList(),
+                workflowRuns = emptyList()
             )
         }
     }
@@ -520,6 +595,129 @@ class MainViewModel(
         }
     }
 
+    // -------------------------------------------------------------------------
+    // GitHub Actions CI & Self-Repair Loop
+    // -------------------------------------------------------------------------
+
+    fun openActionsSheet() {
+        if (_uiState.value.activeRepo == null) {
+            emitToast("Select a repository first", isError = true)
+            return
+        }
+        _uiState.update { it.copy(showActionsSheet = true) }
+        loadWorkflowRuns()
+    }
+
+    fun dismissActionsSheet() {
+        _uiState.update { it.copy(showActionsSheet = false) }
+    }
+
+    fun loadWorkflowRuns() {
+        val repo = _uiState.value.activeRepo ?: return
+        val token = _uiState.value.settings.githubToken
+        _uiState.update { it.copy(isLoadingActions = true, actionsError = null) }
+        viewModelScope.launch {
+            gitHubClient.listWorkflowRuns(token, repo.owner, repo.name).fold(
+                onSuccess = { runs ->
+                    _uiState.update { it.copy(workflowRuns = runs, isLoadingActions = false) }
+                    // Fetch artifacts for the latest 3 completed successful runs
+                    runs.filter { it.conclusion == "success" }.take(3).forEach { run ->
+                        gitHubClient.listRunArtifacts(token, repo.owner, repo.name, run.id)
+                            .onSuccess { list ->
+                                _uiState.update { state ->
+                                    state.copy(runArtifacts = state.runArtifacts + (run.id to list))
+                                }
+                            }
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isLoadingActions = false,
+                            actionsError = err.message ?: "Could not load GitHub Actions runs"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun triggerCiBuild(workflowId: Long) {
+        val repo = _uiState.value.activeRepo ?: return
+        val branch = _uiState.value.activeBranch
+        viewModelScope.launch {
+            gitHubClient.triggerWorkflowDispatch(
+                _uiState.value.settings.githubToken,
+                repo.owner,
+                repo.name,
+                workflowId,
+                branch
+            ).fold(
+                onSuccess = {
+                    emitToast("Triggered build on $branch")
+                    loadWorkflowRuns()
+                },
+                onFailure = { err ->
+                    emitToast(err.message ?: "Could not trigger workflow", isError = true)
+                }
+            )
+        }
+    }
+
+    fun rerunCiFailedJobs(runId: Long) {
+        val repo = _uiState.value.activeRepo ?: return
+        viewModelScope.launch {
+            gitHubClient.rerunFailedJobs(
+                _uiState.value.settings.githubToken,
+                repo.owner,
+                repo.name,
+                runId
+            ).fold(
+                onSuccess = {
+                    emitToast("Re-running failed jobs")
+                    loadWorkflowRuns()
+                },
+                onFailure = { err ->
+                    emitToast(err.message ?: "Could not re-run jobs", isError = true)
+                }
+            )
+        }
+    }
+
+    fun sendCiFailureToAi(run: GitHubWorkflowRun) {
+        val repo = _uiState.value.activeRepo ?: return
+        _uiState.update { it.copy(isFetchingCiLog = true) }
+        viewModelScope.launch {
+            gitHubClient.fetchFailedRunLogExcerpt(
+                _uiState.value.settings.githubToken,
+                repo.owner,
+                repo.name,
+                run.id
+            ).fold(
+                onSuccess = { logExcerpt ->
+                    _uiState.update {
+                        it.copy(
+                            isFetchingCiLog = false,
+                            showActionsSheet = false,
+                            activeTab = AppTab.CHAT
+                        )
+                    }
+                    val prompt = """The GitHub Actions build '${run.name}' failed on branch `${run.headBranch}` (commit `${run.headSha}`).
+Please diagnose the error from the log tail below, request any files you need via <<<READ_FILE>>>, and propose a fix via <<<FILE>>> blocks.
+
+```
+$logExcerpt
+```"""
+                    sendChatMessage(prompt)
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(isFetchingCiLog = false) }
+                    emitToast(err.message ?: "Could not fetch CI log", isError = true)
+                }
+            )
+        }
+    }
+
     private fun restoreLastRepoIfSaved() {
         val (savedFullName, savedBranch) = settingsStore.loadLastRepo()
         if (savedFullName.isNullOrBlank()) return
@@ -574,7 +772,7 @@ class MainViewModel(
                 branch
             ).fold(
                 onSuccess = { entries ->
-                    _uiState.update { it.copy(repoTree = entries.take(250), isLoadingTree = false) }
+                    _uiState.update { it.copy(repoTree = entries.take(400), isLoadingTree = false) }
                 },
                 onFailure = {
                     _uiState.update { it.copy(isLoadingTree = false) }
@@ -612,8 +810,8 @@ class MainViewModel(
                 repoContextSummary = contextSummary
             )
             result.fold(
-                onSuccess = { rawReply ->
-                    val parsed = AiResponseParser.parse(rawReply)
+                onSuccess = { reply ->
+                    val parsed = AiResponseParser.parse(reply.text)
                     val enrichedChanges = enrichProposedChanges(parsed.changes)
                     val assistantText = buildString {
                         if (parsed.prose.isNotBlank()) {
@@ -623,9 +821,10 @@ class MainViewModel(
                         } else if (parsed.readRequests.isNotEmpty()) {
                             append("Need to inspect ${parsed.readRequests.joinToString(", ")} to continue.")
                         } else {
-                            append(rawReply.trim())
+                            append(reply.text.trim())
                         }
                     }
+                    val modelLabel = "${reply.provider.shortName} · ${reply.model.substringAfterLast('/')}"
                     val assistantMsg = ChatMessage(
                         id = UUID.randomUUID().toString(),
                         role = MessageRole.ASSISTANT,
@@ -633,13 +832,17 @@ class MainViewModel(
                         timestampMs = System.currentTimeMillis(),
                         proposedChanges = enrichedChanges,
                         readRequests = parsed.readRequests,
-                        suggestedCommitMessage = parsed.suggestedCommitMessage
+                        suggestedCommitMessage = parsed.suggestedCommitMessage,
+                        modelUsed = if (reply.usedFallback) "$modelLabel (fallback)" else modelLabel
                     )
                     val newHistory = _uiState.value.messages + assistantMsg
                     _uiState.update { it.copy(messages = newHistory, isSendingChat = false) }
                     settingsStore.saveChatHistory(newHistory)
 
-                    // Optional auto-read loop (up to 3 steps) when user enables it.
+                    if (reply.usedFallback) {
+                        emitToast("Primary hit limit — answered via $modelLabel")
+                    }
+
                     if (
                         _uiState.value.settings.autoFetchReadRequests &&
                         parsed.readRequests.isNotEmpty() &&
@@ -729,15 +932,22 @@ class MainViewModel(
 
     private fun buildContextSummary(state: MainUiState): String? {
         val repo = state.activeRepo ?: return null
+        val isCompactProvider = state.settings.provider == AiProvider.GROQ
+        val maxTreeItems = if (isCompactProvider) 100 else 300
+        val maxCharsPerFile = if (isCompactProvider) 10_000 else 28_000
+
         return buildString {
             appendLine("Repository: ${repo.fullName}")
             appendLine("Branch: ${state.activeBranch} (default: ${repo.defaultBranch})")
+            if (repo.fullName.equals(state.settings.selfRepoFullName, ignoreCase = true)) {
+                appendLine("NOTE: This IS PocketCoder's own repository (self-improvement mode). Keep Kotlin/Compose SDK 35 compatible, Android Keystore encryption intact, and preserve .github/workflows/build.yml.")
+            }
             if (!repo.description.isNullOrBlank()) {
                 appendLine("Description: ${repo.description}")
             }
             if (state.repoTree.isNotEmpty()) {
-                appendLine("Files in repository (up to 120):")
-                state.repoTree.take(120).forEach { entry ->
+                appendLine("Files in repository (showing ${minOf(state.repoTree.size, maxTreeItems)} of ${state.repoTree.size}):")
+                state.repoTree.take(maxTreeItems).forEach { entry ->
                     appendLine("- ${entry.path}")
                 }
             }
@@ -745,8 +955,8 @@ class MainViewModel(
                 appendLine()
                 appendLine("Loaded file contents:")
                 state.pinnedFiles.forEach { file ->
-                    val trimmed = if (file.content.length > 24_000) {
-                        file.content.take(24_000) + "\n... [truncated for context limit]"
+                    val trimmed = if (file.content.length > maxCharsPerFile) {
+                        file.content.take(maxCharsPerFile) + "\n... [truncated for context limit]"
                     } else {
                         file.content
                     }
@@ -759,7 +969,7 @@ class MainViewModel(
     }
 
     // -------------------------------------------------------------------------
-    // Diff Preview & Commit / Push
+    // Diff Preview, Commit/Push & Optional PR Creation
     // -------------------------------------------------------------------------
 
     fun openDiffForChanges(
@@ -843,7 +1053,6 @@ class MainViewModel(
             )
             _uiState.update { it.copy(activeDocument = doc, activeTab = AppTab.FILES) }
         } else {
-            // Save to local workspace when no repo is active
             viewModelScope.launch {
                 val entry = localFiles.writeFile(change.fileName, change.newContent)
                 refreshLocalFiles(openFirstIfNone = false)
@@ -857,23 +1066,29 @@ class MainViewModel(
         _uiState.update { it.copy(pendingCommitBundle = null) }
     }
 
-    fun commitPendingBundle(commitMessage: String, createBranchName: String?) {
+    fun commitPendingBundle(
+        commitMessage: String,
+        createBranchName: String?,
+        openPullRequest: Boolean = false
+    ) {
         val bundle = _uiState.value.pendingCommitBundle ?: return
         val token = _uiState.value.settings.githubToken
         if (token.isBlank()) {
-            emitToast("Add a GitHub PAT with Contents: Read & Write in Settings", isError = true)
+            emitToast("Add a GitHub PAT with repo + workflow scopes in Settings", isError = true)
             return
         }
         _uiState.update { it.copy(isCommitting = true) }
         viewModelScope.launch {
-            var targetBranch = bundle.branch
-            if (!createBranchName.isNullOrBlank()) {
-                val cleanBranch = createBranchName.trim().replace(' ', '-')
+            val baseBranch = bundle.branch
+            var targetBranch = baseBranch
+            val creatingBranch = !createBranchName.isNullOrBlank()
+            if (creatingBranch) {
+                val cleanBranch = createBranchName!!.trim().replace(' ', '-')
                 val branchResult = gitHubClient.createBranch(
                     token = token,
                     owner = bundle.owner,
                     repo = bundle.repo,
-                    baseBranch = bundle.branch,
+                    baseBranch = baseBranch,
                     newBranchName = cleanBranch
                 )
                 if (branchResult.isFailure) {
@@ -884,48 +1099,62 @@ class MainViewModel(
                 targetBranch = cleanBranch
             }
 
-            // Refresh SHAs only when committing single files or existing files that lack sha.
-            val readyChanges = bundle.changes.map { change ->
-                if (change.action == ChangeAction.DELETE && change.originalSha.isNullOrBlank()) {
-                    val existing = gitHubClient.readFileIfExists(token, bundle.owner, bundle.repo, targetBranch, change.path)
-                    change.copy(originalSha = existing?.sha)
-                } else {
-                    change
-                }
-            }
-
             gitHubClient.commitChanges(
                 token = token,
                 owner = bundle.owner,
                 repo = bundle.repo,
                 branch = targetBranch,
                 message = commitMessage,
-                changes = readyChanges
+                changes = bundle.changes
             ).fold(
-                onSuccess = { shortSha ->
-                    val committedPaths = readyChanges.map { it.path }.toSet()
+                onSuccess = { result ->
+                    val committedPaths = bundle.changes.map { it.path }.toSet()
+                    var prNote = ""
+                    if (creatingBranch && openPullRequest) {
+                        gitHubClient.createPullRequest(
+                            token = token,
+                            owner = bundle.owner,
+                            repo = bundle.repo,
+                            headBranch = targetBranch,
+                            baseBranch = baseBranch,
+                            title = commitMessage,
+                            bodyText = "Automated pull request created from PocketCoder Android."
+                        ).onSuccess { prUrl ->
+                            prNote = " · PR opened"
+                            if (prUrl.isNotBlank()) _events.tryEmit(UiEvent.OpenUrl(prUrl))
+                        }.onFailure { err ->
+                            prNote = " · PR failed: ${err.message?.take(40)}"
+                        }
+                    }
+
                     _uiState.update { state ->
                         val updatedMessages = if (bundle.sourceMessageId != null) {
                             state.messages.map { msg ->
                                 if (msg.id == bundle.sourceMessageId) {
                                     msg.copy(
                                         proposedChanges = msg.proposedChanges.map { c ->
-                                            if (c.path in committedPaths) c.copy(committed = true) else c
+                                            if (c.path in committedPaths) {
+                                                c.copy(
+                                                    committed = true,
+                                                    originalSha = result.fileShas[c.path] ?: c.originalSha
+                                                )
+                                            } else c
                                         }
                                     )
-                                } else {
-                                    msg
-                                }
+                                } else msg
                             }
-                        } else {
-                            state.messages
-                        }
+                        } else state.messages
+
+                        // Critical bug fix: keep EditorDocument.sha updated after commit!
                         val updatedDoc = state.activeDocument?.let { doc ->
                             if (doc.source == EditorSource.GITHUB && doc.path in committedPaths) {
-                                doc.copy(originalContent = doc.content, branch = targetBranch, isNewRepoFile = false)
-                            } else {
-                                doc
-                            }
+                                doc.copy(
+                                    originalContent = doc.content,
+                                    branch = targetBranch,
+                                    sha = result.fileShas[doc.path] ?: doc.sha,
+                                    isNewRepoFile = false
+                                )
+                            } else doc
                         }
                         settingsStore.saveChatHistory(updatedMessages)
                         state.copy(
@@ -936,14 +1165,14 @@ class MainViewModel(
                             activeDocument = updatedDoc
                         )
                     }
-                    // Refresh directory & pinned files so subsequent diffs stay accurate
+
                     _uiState.value.activeRepo?.let { repo ->
                         loadBranches(repo)
                         loadDirectory(repo, targetBranch, _uiState.value.currentDirPath)
                         loadRepoTree(repo, targetBranch)
                     }
                     refreshPinnedFiles(bundle.owner, bundle.repo, targetBranch, committedPaths)
-                    emitToast("Pushed $shortSha to $targetBranch")
+                    emitToast("Pushed ${result.shortSha} to $targetBranch$prNote")
                 },
                 onFailure = { err ->
                     _uiState.update { it.copy(isCommitting = false) }
@@ -960,9 +1189,7 @@ class MainViewModel(
             val updated = currentPinned.mapNotNull { file ->
                 if (file.path in paths) {
                     gitHubClient.readFileIfExists(token, owner, repo, branch, file.path)
-                } else {
-                    file
-                }
+                } else file
             }
             _uiState.update { it.copy(pinnedFiles = updated) }
         }
@@ -1018,9 +1245,7 @@ class MainViewModel(
                     _uiState.update { state ->
                         val updatedDoc = if (doc.source == EditorSource.LOCAL) {
                             doc.copy(originalContent = doc.content, path = entry.relativePath, title = entry.name)
-                        } else {
-                            doc
-                        }
+                        } else doc
                         state.copy(activeDocument = updatedDoc)
                     }
                     refreshLocalFiles(openFirstIfNone = false)
@@ -1098,9 +1323,7 @@ class MainViewModel(
         val doc = _uiState.value.activeDocument ?: return
         viewModelScope.launch {
             runCatching { localFiles.exportToDownloads(doc.title, doc.content) }.fold(
-                onSuccess = { location ->
-                    emitToast("Exported to $location")
-                },
+                onSuccess = { location -> emitToast("Exported to $location") },
                 onFailure = { err ->
                     if (err is UnsupportedOperationException) {
                         _events.emit(UiEvent.RequestSafSave(doc.title, doc.content))

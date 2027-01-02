@@ -6,15 +6,16 @@ import com.pocketcoder.app.data.model.ProposedChange
 
 /**
  * Parses structured file edit blocks emitted by the AI assistant.
- * Using explicit delimiter tags works reliably across both Gemini free-tier
- * and OpenRouter free models regardless of JSON tool-calling quirks.
+ * Supports double or single quotes, optional action attributes, accidental
+ * markdown fences, and strict path traversal sanitization.
  */
 object AiResponseParser {
 
-    const val SYSTEM_PROMPT_TEMPLATE = """You are PocketCoder, a concise, expert AI coding assistant running inside an Android smartphone app.
-Optimize explanations for small mobile screens: stay direct, clear, and well-structured.
+    const val SYSTEM_PROMPT_TEMPLATE = """You are PocketCoder, an expert AI software engineering assistant running inside an Android smartphone app.
+You can answer questions, scaffold complete new apps (Android Kotlin/Compose, Python, web, etc.), debug CI failures, AND modify or improve PocketCoder itself via its GitHub repository.
+Optimize explanations for small mobile screens: stay direct, clear, and concise.
 
-When modifying or creating files in the user's GitHub repository, wrap EACH complete file in this exact format:
+When modifying or creating files in the active GitHub repository, wrap EACH complete file in this exact format:
 <<<FILE path="relative/path/to/file.ext" action="write">>>
 <complete updated file contents — no markdown code fences inside, no truncation, no placeholders>
 <<<END_FILE>>>
@@ -23,25 +24,27 @@ To delete a file:
 <<<FILE path="relative/path/to/file.ext" action="delete">>>
 <<<END_FILE>>>
 
-If you need to inspect additional files from the active repository before making edits, request them like this:
+If you need to inspect additional files from the repository before writing edits, request them like this:
 <<<READ_FILE path="relative/path/to/file.ext">>>
 
 When proposing file changes, include a short conventional commit message:
-<<<COMMIT_MSG>>>fix: concise description of change<<<END_COMMIT_MSG>>>
+<<<COMMIT_MSG>>>feat: concise description of change<<<END_COMMIT_MSG>>>
 
-Rules:
+App scaffolding & self-improvement rules:
+- When asked to create a new Android app, always include `.github/workflows/build.yml` using `actions/checkout@v5`, `actions/setup-java@v5` (JDK 17, temurin), the preinstalled `sdkmanager` (never `android-actions/setup-android@v3`), `gradle/actions/setup-gradle@v6`, and `actions/upload-artifact@v5` so the APK compiles automatically on GitHub Actions.
+- When improving PocketCoder itself, preserve Android Keystore encryption, avoid breaking existing Gradle wrapper/dependencies, and ensure Kotlin Compose code compiles cleanly on SDK 35.
 - Always output the FULL file content inside write blocks so the app can compute a clean unified diff and commit directly to GitHub.
 - Do NOT put triple backticks inside <<<FILE>>> blocks.
 - Use relative repository paths with forward slashes only. Never use leading slashes or '..'.
 - Keep conversational prose outside the delimiter tags."""
 
     private val fileBlockRegex = Regex(
-        pattern = """<<<FILE\s+path="([^"]+)"(?:\s+action="([^"]+)")?\s*>>>\r?\n?(.*?)<<<END_FILE>>>""",
+        pattern = """<<<FILE\s+path=["']([^"']+)["'](?:\s+action=["']([^"']+)["'])?\s*>>>\r?\n?(.*?)<<<END_FILE>>>""",
         options = setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
     )
 
     private val readFileRegex = Regex(
-        pattern = """<<<READ_FILE\s+path="([^"]+)"\s*>>>""",
+        pattern = """<<<READ_FILE\s+path=["']([^"']+)["']\s*>>>""",
         options = setOf(RegexOption.IGNORE_CASE)
     )
 
@@ -66,9 +69,7 @@ Rules:
             if (content.endsWith("\n")) {
                 content = content.dropLast(1)
             }
-            // Strip accidental outer markdown fences if a model ignores instructions.
             content = unwrapAccidentalFence(content)
-            // Deduplicate by keeping latest block for same path.
             changes.removeAll { it.path == safePath }
             changes.add(
                 ProposedChange(

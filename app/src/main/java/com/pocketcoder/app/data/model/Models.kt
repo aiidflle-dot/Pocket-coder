@@ -3,14 +3,35 @@ package com.pocketcoder.app.data.model
 import kotlinx.serialization.Serializable
 
 @Serializable
-enum class AiProvider(val displayName: String, val keyUrl: String) {
+enum class AiProvider(
+    val displayName: String,
+    val shortName: String,
+    val keyUrl: String,
+    val keyPlaceholder: String
+) {
     GEMINI(
         displayName = "Google Gemini (Free Tier)",
-        keyUrl = "https://aistudio.google.com/app/apikey"
+        shortName = "Gemini",
+        keyUrl = "https://aistudio.google.com/app/apikey",
+        keyPlaceholder = "AIza..."
+    ),
+    GROQ(
+        displayName = "Groq Cloud (Ultra-Fast Free)",
+        shortName = "Groq",
+        keyUrl = "https://console.groq.com/keys",
+        keyPlaceholder = "gsk_..."
     ),
     OPENROUTER(
         displayName = "OpenRouter (Free Models)",
-        keyUrl = "https://openrouter.ai/keys"
+        shortName = "OpenRouter",
+        keyUrl = "https://openrouter.ai/keys",
+        keyPlaceholder = "sk-or-v1-..."
+    ),
+    CUSTOM(
+        displayName = "Custom OpenAI-Compatible",
+        shortName = "Custom",
+        keyUrl = "https://ollama.com",
+        keyPlaceholder = "Optional API key"
     )
 }
 
@@ -29,10 +50,16 @@ data class ModelOption(
 
 object DefaultModels {
     val gemini = listOf(
-        ModelOption("gemini-3.8-flash", "Gemini 3.8 Flash", "Recommended free coding & agent model"),
-        ModelOption("gemini-helium", "Gemini Helium", "Free high-volume coding model"),
-        ModelOption("gemini-3.6-flash", "Gemini 3.6 Flash", "Fast everyday assistant"),
-        ModelOption("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite", "Lightest & highest rate quota")
+        ModelOption("gemini-helium", "Gemini Helium", "Latest free coding & agent model"),
+        ModelOption("gemini-4-hydrogen", "Gemini 4 Hydrogen", "Strong free Gemini 4 model"),
+        ModelOption("gemini-3.8-flash", "Gemini 3.8 Flash", "Smart, fast coding workhorse"),
+        ModelOption("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite", "Lightest & highest quota")
+    )
+
+    val groq = listOf(
+        ModelOption("qwen/qwen3.8-27b", "Qwen 3.8 27B", "Fast open coding model (refresh for live list)"),
+        ModelOption("openai/gpt-oss-120b", "GPT-OSS 120B", "Large open reasoning model on Groq"),
+        ModelOption("openai/gpt-oss-20b", "GPT-OSS 20B", "Fast lightweight Groq model")
     )
 
     val openRouter = listOf(
@@ -42,32 +69,58 @@ object DefaultModels {
         ModelOption("google/gemma-4-31b-it:free", "Gemma 4 31B (free)", "Google open-weights 31B"),
         ModelOption("google/gemma-4-26b-a4b-it:free", "Gemma 4 26B A4B (free)", "Fast MoE open model")
     )
+
+    val custom = listOf(
+        ModelOption("qwen2.5-coder:7b", "Ollama Qwen2.5 Coder 7B", "Local unlimited (127.0.0.1:11434/v1)"),
+        ModelOption("deepseek-coder", "DeepSeek Coder", "Custom OpenAI-compatible endpoint")
+    )
 }
 
 data class AppSettings(
     val provider: AiProvider = AiProvider.GEMINI,
     val geminiApiKey: String = "",
     val geminiModel: String = DefaultModels.gemini.first().id,
+    val groqApiKey: String = "",
+    val groqModel: String = DefaultModels.groq.first().id,
     val openRouterApiKey: String = "",
     val openRouterModel: String = DefaultModels.openRouter.first().id,
+    val customBaseUrl: String = "http://127.0.0.1:11434/v1",
+    val customApiKey: String = "",
+    val customModel: String = DefaultModels.custom.first().id,
+    val autoFallbackProviders: Boolean = true,
+    val selfRepoFullName: String = "aiidflle-dot/Pocket-coder",
     val githubToken: String = "",
     val themeMode: ThemeMode = ThemeMode.DARK,
-    val autoFetchReadRequests: Boolean = false,
+    val autoFetchReadRequests: Boolean = true,
     val wordWrapCode: Boolean = false,
     val showLineNumbers: Boolean = true,
     val editorFontSizeSp: Float = 13f
 ) {
-    val activeApiKey: String
-        get() = when (provider) {
-            AiProvider.GEMINI -> geminiApiKey
-            AiProvider.OPENROUTER -> openRouterApiKey
-        }
+    fun apiKeyFor(target: AiProvider): String = when (target) {
+        AiProvider.GEMINI -> geminiApiKey
+        AiProvider.GROQ -> groqApiKey
+        AiProvider.OPENROUTER -> openRouterApiKey
+        AiProvider.CUSTOM -> customApiKey
+    }
 
-    val activeModel: String
-        get() = when (provider) {
-            AiProvider.GEMINI -> geminiModel
-            AiProvider.OPENROUTER -> openRouterModel
-        }
+    fun modelFor(target: AiProvider): String = when (target) {
+        AiProvider.GEMINI -> geminiModel
+        AiProvider.GROQ -> groqModel
+        AiProvider.OPENROUTER -> openRouterModel
+        AiProvider.CUSTOM -> customModel
+    }
+
+    fun isProviderConfigured(target: AiProvider): Boolean = when (target) {
+        AiProvider.GEMINI -> geminiApiKey.isNotBlank()
+        AiProvider.GROQ -> groqApiKey.isNotBlank()
+        AiProvider.OPENROUTER -> openRouterApiKey.isNotBlank()
+        AiProvider.CUSTOM -> customBaseUrl.isNotBlank() && customModel.isNotBlank() &&
+            (customApiKey.isNotBlank() || customBaseUrl.contains("127.0.0.1") || customBaseUrl.contains("localhost"))
+    }
+
+    val activeApiKey: String get() = apiKeyFor(provider)
+    val activeModel: String get() = modelFor(provider)
+    val configuredProviderCount: Int get() = AiProvider.entries.count { isProviderConfigured(it) }
 }
 
 data class GitHubUser(
@@ -98,12 +151,32 @@ data class GitHubBranch(
 data class GitHubContentItem(
     val name: String,
     val path: String,
-    val type: String, // "file" or "dir"
+    val type: String,
     val size: Long,
     val sha: String
 ) {
     val isDirectory: Boolean get() = type == "dir"
 }
+
+data class GitHubWorkflowRun(
+    val id: Long,
+    val name: String,
+    val headBranch: String,
+    val headSha: String,
+    val status: String, // queued, in_progress, completed
+    val conclusion: String?, // success, failure, cancelled, etc.
+    val htmlUrl: String,
+    val createdAt: String,
+    val workflowId: Long,
+    val displayTitle: String
+)
+
+data class GitHubArtifact(
+    val id: Long,
+    val name: String,
+    val sizeBytes: Long,
+    val expired: Boolean
+)
 
 data class RepoFile(
     val owner: String,
@@ -111,7 +184,7 @@ data class RepoFile(
     val branch: String,
     val path: String,
     val content: String,
-    val sha: String? // null when file is brand-new
+    val sha: String?
 ) {
     val fileName: String get() = path.substringAfterLast('/')
     val fullRepo: String get() = "$owner/$repo"
@@ -153,6 +226,7 @@ data class ChatMessage(
     val readRequests: List<String> = emptyList(),
     val suggestedCommitMessage: String? = null,
     val attachedPaths: List<String> = emptyList(),
+    val modelUsed: String? = null,
     val isError: Boolean = false
 )
 
@@ -161,6 +235,19 @@ data class ParsedAiResponse(
     val changes: List<ProposedChange>,
     val readRequests: List<String>,
     val suggestedCommitMessage: String?
+)
+
+data class AiReply(
+    val text: String,
+    val provider: AiProvider,
+    val model: String,
+    val usedFallback: Boolean = false
+)
+
+data class CommitResult(
+    val shortSha: String,
+    val fileShas: Map<String, String> = emptyMap(),
+    val pullRequestUrl: String? = null
 )
 
 enum class EditorSource {
@@ -172,7 +259,7 @@ data class EditorDocument(
     val id: String,
     val source: EditorSource,
     val title: String,
-    val path: String, // relative local path or repo path
+    val path: String,
     val content: String,
     val originalContent: String,
     val repoFullName: String? = null,
